@@ -11,9 +11,9 @@ h = re.sub(r'  void (?:gap|gattc)_event_handler\([^;]+;', '', h)
 cpp = (p / 'grundfos_magna3.cpp').read_text()
 cpp = cpp[:cpp.index('void Magna3::gap_event_handler')] + '}\n'
 cpp = re.sub(r'#include "(?:grundfos_magna3.h|esphome/[^\"]+)"\n', '', cpp)
-a = cpp.index('bool Magna3::send_(')
+a = cpp.index('bool Magna3::write_(')
 b = cpp.index('void Magna3::update()', a)
-cpp = cpp[:a] + '''bool Magna3::send_(uint8_t *data, size_t size) {
+cpp = cpp[:a] + '''bool Magna3::write_(uint8_t *data, size_t size) {
   if (!ready_) return false;
   sent.emplace_back(data, data + size); return true;
 }
@@ -31,6 +31,7 @@ template<class... T> void log_stub(T...) {}
 #define ESP_LOGD log_stub
 #define ESP_LOGI log_stub
 #define ESP_LOGW log_stub
+#define ESP_LOGE log_stub
 #define ESP_LOGCONFIG log_stub
 #define LOG_UPDATE_INTERVAL log_stub
 namespace esphome {
@@ -61,7 +62,7 @@ using namespace esphome::grundfos_magna3;
 struct Pump : Magna3 {
   using Magna3::process_mode_write_; using Magna3::process_setpoint_;
   using Magna3::publish_control_mode_; using Magna3::publish_operating_mode_;
-  using Magna3::reset_;
+  using Magna3::reset_; using Magna3::send_;
   Pump(uint8_t mode = 0, uint8_t op = 0) {
     ready_ = true; setpoint_context_.observe(mode); setpoint_context_.begin_read(); setpoint_context_.accept();
     operating_mode_ = op; sent.clear();
@@ -77,6 +78,11 @@ struct Pump : Magna3 {
   }
 };
 int main() {
+  // The real guard runs under every sequence below; a frame it refuses is never written.
+  { Pump p; std::array<uint8_t, 9> stop_other_pump{0x27,5,0x20,0xF8,3,0x81,5,0,0}; protocol::checksum(stop_other_pump);
+    auto get = protocol::get(); get[8] ^= 1;
+    assert(!p.send_(stop_other_pump.data(), stop_other_pump.size()) && !p.send_(get.data(), get.size()));
+    assert(sent.empty()); }
   // No TX for stopped/unknown operating mode, inactive entity, automatic mode or NaN.
   for (uint8_t op : {1,255}) { Pump p(0,op); p.write_number_setpoint(0,5); assert(sent.empty()); }
   { Pump p; p.write_number_setpoint(8,5); p.write_number_setpoint(0,NAN); assert(sent.empty()); }

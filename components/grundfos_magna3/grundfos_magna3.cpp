@@ -3,6 +3,7 @@
 #include "telemetry.h"
 #include "control_mode.h"
 #include "operating_mode.h"
+#include "tx_guard.h"
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
 #include <algorithm>
@@ -52,7 +53,16 @@ void Magna3::reconnect_(const char *reason) {
   status_set_warning();
   parent()->disconnect();
 }
+bool Magna3::tx_checked_(const uint8_t *data, size_t size) {
+  if (protocol::tx_allowed(data, size)) return true;
+  ESP_LOGE(TAG, "TX refused by the guard: %s", format_hex_pretty(data, size).c_str());
+  return false;
+}
 bool Magna3::send_(uint8_t *data, size_t size) {
+  if (!ready_ || !tx_checked_(data, size)) return false;
+  return write_(data, size);
+}
+bool Magna3::write_(uint8_t *data, size_t size) {
   if (!ready_) return false;
   ESP_LOGD(TAG, "TX %s", format_hex_pretty(data, size).c_str());
   const auto status = esp_ble_gattc_write_char(parent()->get_gattc_if(), parent()->get_conn_id(),
@@ -154,7 +164,7 @@ void Magna3::write_setpoint_(float value) {
     cancel_setpoint_("mode changed before SET"); return;
   }
   auto frame = protocol::set(raw);
-  if (!send_(frame.data(), frame.size())) return;
+  if (!send_(frame.data(), frame.size())) { cancel_setpoint_("SET not sent"); return; }
   ESP_LOGD(TAG, "Setpoint %s: %.3f %s -> raw=%u", protocol::CONTROL_MODES[index].name,
            std::clamp(value, cfg.min_value, cfg.max_value), cfg.unit, raw);
   pending_setpoint_raw_ = raw;
@@ -205,7 +215,13 @@ void Magna3::process_mode_write_() {
   }
   mode_write_ = ModeWrite::WAIT_ACK;
   auto frame = protocol::mode_command(mode);
-  if (!send_(frame.data(), frame.size())) return;
+  if (!send_(frame.data(), frame.size())) {
+    // A refused frame must not leave WAIT_ACK open: no timeout has been set yet.
+    cancel_setpoint_("mode command not sent");
+    mode_write_ = ModeWrite::IDLE;
+    requested_mode_ = -1;
+    return;
+  }
   // Only class 03 writes the mode. Positive ACK enables confirmation by the existing GET.
   set_timeout("mode_readback", 12000, [this]() {
     if (mode_write_ == ModeWrite::WAIT_ACK || mode_write_ == ModeWrite::READBACK) {
@@ -268,11 +284,11 @@ void Magna3::poll_telemetry_() {
   last_telemetry_poll_ = now;
   auto frame = protocol::telemetry_get();
   // GENI is a byte stream. Default ATT MTU 23 allows 20 bytes per write.
-  // Keep the single bulk request, split into two paced BLE writes.
-  if (!send_(frame.data(), 20)) return;
+  // Keep the single bulk request, split into two paced BLE writes; the guard checks the whole frame first.
+  if (!ready_ || !tx_checked_(frame.data(), frame.size()) || !write_(frame.data(), 20)) return;
   telemetry_pending_ = true;
   set_timeout("telemetry_tail", 20, [this, frame]() mutable {
-    if (ready_ && telemetry_pending_) send_(frame.data() + 20, frame.size() - 20);
+    if (ready_ && telemetry_pending_) write_(frame.data() + 20, frame.size() - 20);
   });
   set_timeout("telemetry_timeout", 5000, [this]() {
     telemetry_pending_ = false;

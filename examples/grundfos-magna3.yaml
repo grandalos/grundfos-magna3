@@ -49,6 +49,7 @@ grundfos_magna3:
   ble_client_id: magna3_ble
   update_interval: 30s
   request_encryption: true
+  # pump_model: MAGNA3 25-80  # default; other models and their setpoint ranges: README, Setpoints
 number:
 - platform: grundfos_magna3
   grundfos_magna3_id: magna3

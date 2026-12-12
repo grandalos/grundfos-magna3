@@ -95,6 +95,12 @@ int main() {
     for (uint8_t m : {0,1,2,6,8,12}) assert(numbers[m].updates==(m==mode));
     assert(sent.size()==2); // SET + GET; publish cannot cause a new SET.
   }
+  // Model ranges reach SET and readback: MAGNA3 32-100, CP 5.60 m -> RAW 5407 -> 5.5997 m.
+  { Pump p; SetpointNumber cp; p.set_number(0, &cp);
+    p.set_setpoint_range(0, 1.02f, 9.49f); p.set_setpoint_range(1, 1.94f, 9.49f);
+    p.write_number_setpoint(0, 5.60f); assert(sent.size()==1 && sent[0][7]==0x15 && sent[0][8]==0x1F);
+    p.fire("readback"); p.value(5407); assert(cp.updates==1 && std::fabs(cp.state - 5.5997f) < 0.0001f);
+  }
   for (uint8_t op : {2,3}) {
     Pump p(0,op); p.write_number_setpoint(0,4); p.process_mode_write_();
     assert(sent.size()==1 && sent[0]==std::vector<uint8_t>({0x27,5,0xE7,0xF8,3,0x81,6,0xE5,0x87}));

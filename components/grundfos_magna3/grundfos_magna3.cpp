@@ -89,7 +89,7 @@ void Magna3::write_number_setpoint(uint8_t mode, float value) {
              active < 0 ? "Unknown" : protocol::CONTROL_MODES[active].name);
     return;
   }
-  const auto cfg = protocol::setpoint_config(mode);
+  const auto cfg = protocol::setpoint_config(mode, ranges_);
   if (!cfg.writable) {
     ESP_LOGW(TAG, "Setpoint write rejected: %s controls setpoint automatically", protocol::CONTROL_MODES[active].name);
     return;
@@ -136,13 +136,13 @@ void Magna3::write_setpoint_(float value) {
     ESP_LOGW(TAG, "Cannot set setpoint: unknown control mode 0x%02X", mode);
     return;
   }
-  const auto cfg = protocol::setpoint_config(mode);
+  const auto cfg = protocol::setpoint_config(mode, ranges_);
   if (!cfg.writable) {
     ESP_LOGW(TAG, "Setpoint write rejected: %s controls setpoint automatically", protocol::CONTROL_MODES[index].name);
     return;
   }
   uint16_t raw;
-  if (!protocol::setpoint_to_raw(mode, value, raw)) {
+  if (!protocol::setpoint_to_raw(mode, value, raw, ranges_)) {
     ESP_LOGW(TAG, "Setpoint must be finite");
     return;
   }
@@ -329,8 +329,8 @@ void Magna3::receive_(const uint8_t *data, size_t size) {
         status_clear_warning();
         float value;
         const uint8_t mode = setpoint_context_.mode;
-        if (setpoint_context_.accept() && protocol::setpoint_from_raw(mode, raw, value)) {
-          const auto cfg = protocol::setpoint_config(mode);
+        if (setpoint_context_.accept() && protocol::setpoint_from_raw(mode, raw, value, ranges_)) {
+          const auto cfg = protocol::setpoint_config(mode, ranges_);
           ESP_LOGD(TAG, "Setpoint readback: mode=%s raw=0x%04X value=%.3f %s",
                    protocol::CONTROL_MODES[protocol::mode_index(mode)].name, raw, value, cfg.unit);
           // publish_state never invokes control(): only the matching number is updated.

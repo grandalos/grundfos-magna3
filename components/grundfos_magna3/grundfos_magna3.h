@@ -44,6 +44,7 @@ class Magna3 : public PollingComponent, public ble_client::BLEClientNode {
   void write_control_mode(const std::string &value);
   void set_number(uint8_t mode, SetpointNumber *number) { numbers_[mode] = number; telemetry_enabled_ = true; }
   void set_request_encryption(bool value) { request_encryption_ = value; }
+  void set_setpoint_range(uint8_t mode, float min_value, float max_value) { ranges_.set(mode, min_value, max_value); }
   void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) override;
   void set_telemetry_sensor(size_t index, sensor::Sensor *value) { telemetry_sensors_[index] = value; telemetry_enabled_ = true; }
   void dump_config() override;
@@ -83,6 +84,7 @@ class Magna3 : public PollingComponent, public ble_client::BLEClientNode {
   void write_setpoint_(float value);
   void clear_setpoints_();
   protocol::SetpointContext setpoint_context_;
+  protocol::ModelRanges ranges_{};
   std::vector<esp32_ble_tracker::ESPBTUUID> services_;
   std::vector<uint8_t> rx_;
   uint16_t handle_{0}, cccd_{0};

@@ -5,7 +5,7 @@ namespace esphome::grundfos_magna3::protocol {
 // Append starts bytes to preserve the original twelve payload offsets.
 inline constexpr std::array<uint8_t, 16> TELEMETRY_IDS{
     0x18, 0x19, 0x1E, 0x22, 0x23, 0x24, 0x25, 0x27, 0x3A, 0x5A, 0x98, 0x99, 0x0B, 0x0C, 0x70, 0x55};
-inline std::array<uint8_t, TELEMETRY_IDS.size() + 8> telemetry_get() {
+constexpr std::array<uint8_t, TELEMETRY_IDS.size() + 8> telemetry_get() {
   std::array<uint8_t, TELEMETRY_IDS.size() + 8> frame{};
   frame[0] = 0x27;
   frame[1] = TELEMETRY_IDS.size() + 4;

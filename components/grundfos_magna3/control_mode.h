@@ -33,7 +33,7 @@ inline const char *mode_ack(const uint8_t *f, size_t n) {
   }
   return nullptr;
 }
-inline std::array<uint8_t, 9> mode_command(const ControlMode &mode) {
+constexpr std::array<uint8_t, 9> mode_command(const ControlMode &mode) {
   std::array<uint8_t, 9> frame{0x27,0x05,0xE7,0xF8,0x03,0x81,mode.command,0,0};
   checksum(frame);
   return frame;

@@ -7,7 +7,7 @@
 namespace esphome::grundfos_magna3::protocol {
 // CRC-16/GENIBUS: poly 0x1021, init/xorout 0xFFFF, no reflection.
 // Covers the length byte and body; excludes start byte and checksum.
-inline uint16_t crc(const uint8_t *data, size_t size) {
+constexpr uint16_t crc(const uint8_t *data, size_t size) {
   uint16_t value = 0xFFFF;
   for (size_t i = 0; i < size; i++) {
     value ^= uint16_t(data[i]) << 8;
@@ -16,17 +16,17 @@ inline uint16_t crc(const uint8_t *data, size_t size) {
   }
   return value ^ 0xFFFF;
 }
-template<size_t N> inline void checksum(std::array<uint8_t, N> &frame) {
+template<size_t N> constexpr void checksum(std::array<uint8_t, N> &frame) {
   const auto value = crc(frame.data() + 1, N - 3);
   frame[N - 2] = value >> 8;
   frame[N - 1] = value;
 }
-inline std::array<uint8_t, 9> get() {
+constexpr std::array<uint8_t, 9> get() {
   std::array<uint8_t, 9> frame{0x27, 0x05, 0xE7, 0xF8, 0x0C, 0x01, 0xCA, 0, 0};
   checksum(frame);
   return frame;
 }
-inline std::array<uint8_t, 11> set(uint16_t raw) {
+constexpr std::array<uint8_t, 11> set(uint16_t raw) {
   std::array<uint8_t, 11> frame{0x27, 0x07, 0xE7, 0xF8, 0x0C, 0x83, 0xCA,
                                uint8_t(raw >> 8), uint8_t(raw), 0, 0};
   checksum(frame);

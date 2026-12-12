@@ -68,7 +68,10 @@ class Magna3 : public PollingComponent, public ble_client::BLEClientNode {
   std::array<sensor::Sensor *, 12> telemetry_sensors_{};
   bool telemetry_enabled_{false}, telemetry_pending_{false};
   uint32_t last_telemetry_poll_{0};
+  // send_() writes a complete frame only if protocol::tx_allowed() passes it (tx_guard.h).
   bool send_(uint8_t *data, size_t size);
+  bool tx_checked_(const uint8_t *data, size_t size);
+  bool write_(uint8_t *data, size_t size);
   void receive_(const uint8_t *data, size_t size);
   void reset_();
   void reconnect_(const char *reason);

@@ -55,7 +55,7 @@ These ranges and conversions were established on the tested MAGNA3 25-80 180 and
 - Min/Max: retain one pending value, request Normal, wait for positive class-03 ACK and a subsequent Normal readback, recheck Control Mode, then send the setpoint. No blocking delay is used.
 - The latest request for the same number replaces the pending value while waiting for Normal. A Control Mode change, failed confirmation or disconnect cancels pending work.
 - Stop: reject setpoint writes; changing a number never automatically starts a stopped pump.
-- Unknown operating/control state, non-finite inputs and busy transport cause local rejection. Retry once the component is ready.
+- A write that meets a read in flight (telemetry or the 0xCA poll) holds one pending value and is sent once that read is answered. Unknown operating/control state, non-finite inputs, a mode transaction or a SET still awaiting its readback cause local rejection. Retry once the component is ready.
 - Pump readback is the source of truth. Only the active number receives a physical readback; a different value than requested is reported as the actual value, not false confirmation.
 - `publish_state()` does not invoke the write callback.
 
@@ -126,7 +126,7 @@ The BLE Connection switch releases the pump for Grundfos GO: turn it OFF, connec
 - **Empirical Head conversion:** fitted to measured values on MAGNA3 25-80 180, not established as universal protocol scaling.
 - **Unknown:** Flow Raw physical scaling, the upper bits of 0x55, and the semantic meaning of Control Source Raw 0x5A. No interpretation is guessed.
 - All six numbers remain visible. Inactive writes are rejected by the component, not hidden dynamically by the UI.
-- External changes become visible on polling. Busy writes are rejected, not placed in an unbounded queue.
+- External changes become visible on polling. Busy writes are rejected or hold one pending value; there is no unbounded queue.
 - Radio coverage and BLE connection exclusivity affect availability. Diagnostic telemetry can retain its last reading during failures; it is not proof of a live connection.
 - Only source distribution is planned. No firmware binaries, private captures or device secrets are included.
 

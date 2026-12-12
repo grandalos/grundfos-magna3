@@ -65,8 +65,12 @@ bool Magna3::send_(uint8_t *data, size_t size) {
   return true;
 }
 void Magna3::update() {
-  if (!ready_ || pending_ || telemetry_pending_ || (mode_write_ == ModeWrite::WAIT_ACK || mode_write_ == ModeWrite::READBACK)) return;
-  if (protocol::mode_index(setpoint_context_.mode) < 0) return;
+  if (!ready_ || protocol::mode_index(setpoint_context_.mode) < 0) return;
+  if (pending_ || telemetry_pending_ || mode_write_ == ModeWrite::WAIT_ACK || mode_write_ == ModeWrite::READBACK) {
+    // Another request is in flight: loop() runs this read once it is answered, not at the next poll.
+    if (!awaiting_get_) setpoint_context_.needs_read = true;
+    return;
+  }
   setpoint_context_.begin_read();
   auto frame = protocol::get();
   if (!send_(frame.data(), frame.size())) return;
@@ -105,8 +109,8 @@ void Magna3::write_number_setpoint(uint8_t mode, float value) {
     }
     return;
   }
-  if (!ready_ || pending_ || telemetry_pending_ || mode_write_ != ModeWrite::IDLE ||
-      setpoint_write_ != SetpointWrite::IDLE || !setpoint_context_.fresh) {
+  if (!ready_ || mode_write_ != ModeWrite::IDLE || setpoint_write_ != SetpointWrite::IDLE ||
+      !setpoint_context_.fresh) {
     ESP_LOGW(TAG, "Setpoint rejected: busy or fresh readback required"); return;
   }
   ESP_LOGD(TAG, "Setpoint request: mode=%s value=%.3f %s", protocol::CONTROL_MODES[active].name, value, cfg.unit);
@@ -116,6 +120,9 @@ void Magna3::write_number_setpoint(uint8_t mode, float value) {
     ESP_LOGD(TAG, "Pump operating mode is %s; requesting Normal first", operating_mode_ == 2 ? "Min" : "Max");
     setpoint_write_ = SetpointWrite::WAIT_NORMAL;
     write_pump_running(true);
+  } else if (pending_ || telemetry_pending_) {
+    // A read is in flight: process_setpoint_() sends the SET once it is answered.
+    setpoint_write_ = SetpointWrite::READY;
   } else {
     write_setpoint_(value);
   }

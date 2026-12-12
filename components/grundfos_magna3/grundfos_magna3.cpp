@@ -14,6 +14,9 @@ void ControlModeSelect::control(const std::string &value) { parent_->write_contr
 void SetpointNumber::control(float value) { parent_->write_number_setpoint(control_mode_, value); }
 void Magna3::dump_config() {
   ESP_LOGCONFIG(TAG, "Grundfos MAGNA3: class 0x0C / parameter 0xCA, mode-dependent setpoint");
+  if (read_pump_range_)
+    ESP_LOGCONFIG(TAG, "  Pressure setpoint range read from the pump: class 0x%02X, min ID 0x%02X, max ID 0x%02X",
+                  range_ids_.data_class, range_ids_.min_id, range_ids_.max_id);
   LOG_UPDATE_INTERVAL(this);
 }
 void Magna3::clear_setpoints_() {
@@ -32,6 +35,10 @@ void Magna3::reset_() {
   cancel_timeout("mode_readback");
   operating_write_ = false;
   setpoint_context_.invalidate();
+  range_read_ = RangeRead::IDLE;
+  range_needed_ = false;
+  range_mode_ = 0xFF;
+  cancel_timeout("range_timeout");
   ready_ = pending_ = authenticating_ = awaiting_get_ = false;
   telemetry_pending_ = false;
   last_telemetry_poll_ = millis();
@@ -79,6 +86,65 @@ void Magna3::update() {
     ESP_LOGW(TAG, "No valid 0xCA reply in 5 seconds (%u/3)", ++failures_);
     if (failures_ >= 3) reconnect_("Repeated GET timeout");
   });
+}
+void Magna3::request_pump_range_() {
+  if (!ready_ || pending_ || telemetry_pending_ || range_read_ != RangeRead::IDLE) return;
+  range_mode_ = setpoint_context_.mode;
+  const bool info = !range_scale_known_;
+  auto frame = protocol::range_request(range_ids_, info);
+  if (!send_(frame.data(), frame.size())) return;
+  pending_ = true;
+  range_read_ = info ? RangeRead::WAIT_INFO : RangeRead::WAIT_GET;
+  set_timeout("range_timeout", 3000, [this]() {
+    ESP_LOGW(TAG, "No reply to the setpoint range read; keeping the pump_model range");
+    finish_pump_range_();
+  });
+}
+void Magna3::finish_pump_range_() {
+  cancel_timeout("range_timeout");
+  pending_ = false;
+  range_read_ = RangeRead::IDLE;
+  // A mode change during the read leaves range_needed_ as publish_control_mode_ set it.
+  if (range_mode_ == setpoint_context_.mode) range_needed_ = false;
+}
+bool Magna3::receive_pump_range_(const uint8_t *f, size_t n) {
+  const uint8_t data_class = range_ids_.data_class;
+  if (range_read_ == RangeRead::IDLE || n < 8 || f[0] != 0x24 || f[2] != 0xF8 || f[3] != 0xE7 ||
+      f[4] != data_class)
+    return false;
+  if (protocol::range_rejected(f, n, data_class)) {
+    ESP_LOGW(TAG, "Pump rejected the setpoint range read (ACK %u); keeping the pump_model range", f[5] >> 6);
+    range_unsupported_ = true;
+    finish_pump_range_();
+    return true;
+  }
+  if (range_read_ == RangeRead::WAIT_INFO) {
+    if (protocol::read_range_info(f, n, data_class, range_scale_)) {
+      range_scale_known_ = true;  // loop() sends the GET; no TX from inside receive_().
+    } else {
+      ESP_LOGW(TAG, "Setpoint range items are not a head or pressure unit; keeping the pump_model range");
+      range_unsupported_ = true;
+    }
+    cancel_timeout("range_timeout");
+    pending_ = false;
+    range_read_ = RangeRead::IDLE;
+    if (range_unsupported_) range_needed_ = false;
+    return true;
+  }
+  float min_value, max_value;
+  if (!protocol::read_range_values(f, n, data_class, range_scale_, min_value, max_value)) {
+    ESP_LOGW(TAG, "Implausible setpoint range from the pump; keeping the pump_model range");
+    range_unsupported_ = true;
+  } else if (range_mode_ == setpoint_context_.mode) {
+    const auto table = protocol::setpoint_config(range_mode_, ranges_);
+    ESP_LOGI(TAG, "Pump setpoint range for %s: %.3f..%.3f m (was %.3f..%.3f m)",
+             protocol::CONTROL_MODES[protocol::mode_index(range_mode_)].name, min_value, max_value,
+             table.min_value, table.max_value);
+    ranges_.set(range_mode_, min_value, max_value);
+    setpoint_context_.needs_read = true;  // re-read 0xCA in case a poll read it with the old range
+  }
+  finish_pump_range_();
+  return true;
 }
 void Magna3::write_number_setpoint(uint8_t mode, float value) {
   const int requested = protocol::mode_index(mode);
@@ -224,6 +290,7 @@ void Magna3::publish_control_mode_(uint8_t raw) {
   if (setpoint_context_.mode != raw) {
     cancel_setpoint_("Control Mode changed in telemetry");
     setpoint_context_.observe(raw);
+    range_needed_ = read_pump_range_ && !range_unsupported_ && (raw == 0x00 || raw == 0x01);
     clear_setpoints_();
   }
   const int index = protocol::mode_index(raw);
@@ -282,7 +349,8 @@ void Magna3::poll_telemetry_() {
 void Magna3::loop() {
   process_setpoint_();
   process_mode_write_();
-  if (setpoint_context_.needs_read && mode_write_ == ModeWrite::IDLE) update();
+  if (range_needed_ && mode_write_ == ModeWrite::IDLE) request_pump_range_();
+  else if (setpoint_context_.needs_read && mode_write_ == ModeWrite::IDLE) update();
   poll_telemetry_();
   if (!rx_.empty() && millis() - received_at_ > 2000) {
     ESP_LOGW(TAG, "Dropping incomplete GENI frame");
@@ -322,6 +390,7 @@ void Magna3::receive_(const uint8_t *data, size_t size) {
         ESP_LOGD(TAG, "MAGNA3 starts=%.0f", telemetry.values[10]);
         for (size_t index = 0; index < telemetry_sensors_.size(); index++)
           if (telemetry_sensors_[index]) telemetry_sensors_[index]->publish_state(telemetry.values[index]);
+      } else if (receive_pump_range_(rx_.data(), length)) {
       } else if (awaiting_get_ && protocol::read_value(rx_.data(), length, raw, awaiting_get_)) {
         pending_ = awaiting_get_ = false;
         failures_ = 0;

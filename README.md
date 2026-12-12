@@ -47,6 +47,8 @@ Pump Running means operating versus stopped, not “Normal only”. Switching ON
 
 The ranges depend on the pump model; set `pump_model` on the hub. The default `MAGNA3 25-80` uses the table above. `MAGNA3 32-100` has Constant Pressure 1.02–9.49 m, Proportional Pressure 1.94–9.49 m, Constant Curve 31–100%, Constant Temperature −10–130 °C and Constant Flow 1.3–11.6 m³/h (its own setpoint screens), and Differential Temperature 0–140 °C as on the 25-80. CP and PP writes read back as computed with a derived build of this component; the Constant Curve, Temperature and Flow conversions on the 32-100 are not proven by a write yet. A mode a model does not list fails validation until its range is added to `PUMP_MODELS` in `__init__.py`.
 
+For Constant and Proportional Pressure the component also reads the range of the active mode from the pump (class 0x0B, ID 0x2F minimum, 0x2E maximum, in kPa on the MAGNA3 32-100) after each change to a pressure mode, before it reads 0xCA. A valid range replaces the `pump_model` values for that mode; on the 32-100 it converts within 0.01 m of the setpoint screens. A refusal, another unit or an implausible range keeps the `pump_model` values and stops the reads until reboot. `read_pump_range: false` turns the read off. A model that keeps the range elsewhere gets an entry in `PUMP_RANGE_IDS` in `__init__.py` (`None` = do not read).
+
 These ranges and conversions were established on the tested MAGNA3 25-80 180 and require verification for other models. CP/PP/CT/CF/DT map RAW 0..10000 linearly over their ranges. Constant Curve is different: `percent = raw / 100`; 35% writes RAW 3500, not zero. A readback such as RAW 3460 is shown as 34.6%, even though new user writes are restricted to 35..100%.
 
 ## Behaviour

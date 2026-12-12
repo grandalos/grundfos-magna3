@@ -29,10 +29,16 @@ PUMP_MODELS = {
     },
 }
 DEFAULT_PUMP_MODEL = "MAGNA3 25-80"
+# The pump reports the range of its active pressure mode (Constant / Proportional Pressure) as class, min ID,
+# max ID; measured on the MAGNA3 32-100. A model that keeps it elsewhere gets its own entry, None = do not read.
+DEFAULT_PUMP_RANGE_IDS = (0x0B, 0x2F, 0x2E)
+PUMP_RANGE_IDS = {}
+CONF_READ_PUMP_RANGE = "read_pump_range"
 CONFIG_SCHEMA = cv.Schema({
     cv.GenerateID(): cv.declare_id(Magna3),
     cv.Optional("request_encryption", default=False): cv.boolean,
     cv.Optional(CONF_PUMP_MODEL, default=DEFAULT_PUMP_MODEL): cv.one_of(*PUMP_MODELS, upper=True),
+    cv.Optional(CONF_READ_PUMP_RANGE, default=True): cv.boolean,
 }).extend(
     ble_client.BLE_CLIENT_SCHEMA
 ).extend(cv.polling_component_schema("30s"))
@@ -42,5 +48,7 @@ async def to_code(config):
     cg.add(var.set_request_encryption(config["request_encryption"]))
     for mode, (minimum, maximum) in PUMP_MODELS[config[CONF_PUMP_MODEL]].items():
         cg.add(var.set_setpoint_range(SETPOINT_MODES[mode], minimum, maximum))
+    ids = PUMP_RANGE_IDS.get(config[CONF_PUMP_MODEL], DEFAULT_PUMP_RANGE_IDS)
+    cg.add(var.set_pump_range_ids(config[CONF_READ_PUMP_RANGE] and ids is not None, *(ids or DEFAULT_PUMP_RANGE_IDS)))
     await cg.register_component(var, config)
     await ble_client.register_ble_node(var, config)

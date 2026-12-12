@@ -66,6 +66,7 @@ struct Pump : Magna3 {
     ready_ = true; setpoint_context_.observe(mode); setpoint_context_.begin_read(); setpoint_context_.accept();
     operating_mode_ = op; sent.clear();
   }
+  using Magna3::telemetry_pending_;
   void ack(uint8_t status = 0, bool valid = true) {
     std::array<uint8_t, 8> f{0x24,4,0xF8,0xE7,3,status,0,0}; protocol::checksum(f);
     if (!valid) f[7] ^= 1;
@@ -121,6 +122,31 @@ int main() {
     p.publish_operating_mode_(0x33); p.process_setpoint_(); assert(sent.size()==1);
     p.fire("mode_readback"); p.publish_operating_mode_(0x30); p.process_setpoint_(); assert(sent.size()==1);
   }
+  // A write that meets the telemetry request in flight waits for its reply; the latest value wins.
+  { Pump p; p.telemetry_pending_ = true;
+    p.write_number_setpoint(0,5); p.write_number_setpoint(0,6); p.process_setpoint_(); assert(sent.empty());
+    p.telemetry_pending_ = false; p.process_setpoint_();
+    uint16_t raw; protocol::setpoint_to_raw(0,6,raw);
+    assert(sent.size()==1 && sent[0][4]==0x0C && sent[0][7]==(raw>>8) && sent[0][8]==(raw&255));
+    p.process_setpoint_(); assert(sent.size()==1);
+  }
+  // A poll that meets the telemetry request runs as soon as the reply is in, not 30 s later.
+  { Pump p; p.telemetry_pending_ = true; p.update(); assert(sent.empty());
+    p.telemetry_pending_ = false; p.loop(); assert(sent.size()==1 && sent[0][6]==0xCA && sent[0][5]==0x01);
+    p.loop(); assert(sent.size()==1);
+  }
+  // The readback after a SET that meets the telemetry request still comes, and the next write is accepted.
+  { Pump p; SetpointNumber cp; p.set_number(0,&cp);
+    p.write_number_setpoint(0,5); assert(sent.size()==1);
+    uint16_t raw; protocol::setpoint_to_raw(0,5,raw);
+    p.telemetry_pending_ = true; p.fire("readback"); assert(sent.size()==1);
+    p.telemetry_pending_ = false; p.loop(); assert(sent.size()==2 && sent[1][5]==0x01);
+    p.value(raw); assert(cp.updates==1);
+    p.write_number_setpoint(0,6); assert(sent.size()==3 && sent[2][5]==0x83);
+  }
+  // A poll that meets its own GET in flight asks nothing more, before or after the reply.
+  { Pump p; p.update(); assert(sent.size()==1); p.update(); p.loop(); assert(sent.size()==1);
+    p.value(5000); p.loop(); assert(sent.size()==1); }
 }
 '''
 with tempfile.TemporaryDirectory(prefix='magna3-sequence-') as d:
